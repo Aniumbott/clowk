@@ -49,6 +49,19 @@ const FIX = {
   broken: 'Run `clowk setup` to check the install. ',
 }
 const OVERRIDE = 'To send this message unchecked, start it with  unclowk'
+const refusal = (err) => 'Claude Code refused to run it (' + err.message + '). '
+
+// Whether clowk's UserPromptSubmit hook is registered (`clowk install`), so a prompt the mod cannot
+// check is still checked by it. False when settings can't be read: then the mod drops, as before.
+async function settingsHook($) {
+  try {
+    const { hooks } = await $.settings.read()
+    return (hooks?.UserPromptSubmit ?? []).some((group) =>
+      (group.hooks ?? []).some((hook) => /hook_prompt\.py/.test(hook.command ?? '')))
+  } catch {
+    return false
+  }
+}
 const WITHHELD = 'clowk could not check this output for credentials, so it was withheld. Run `clowk setup` to check the install.'
 // Claude Code draws a plugin's status line as a notice -- "⚠ clowk: <text>" -- so it is only used
 // when something needs doing. An armed guard says nothing there; the note under a rewritten message
@@ -97,7 +110,10 @@ async function guard($, e, next) {
     result = await detect($, e.text)
   } catch (err) {
     if (err instanceof TooOld) return next(e)   // the old settings hook handles it
-    return { drop: UNSENT + (err.missing ? FIX.missing : FIX.broken) + OVERRIDE }
+    // Refused rather than broken: the settings hook is a plain command hook, which no plugin policy
+    // stops, so it checks this prompt instead (blocking, not rewriting, if it holds a credential).
+    if (err.refused && await settingsHook($)) return next(e)
+    return { drop: UNSENT + (err.missing ? FIX.missing : err.refused ? refusal(err) : FIX.broken) + OVERRIDE }
   }
   if (result.names.length === 0) return next(e)
   rewrote.set(result.text, result.names)
@@ -141,7 +157,12 @@ async function detect($, text, kind = 'prompt') {
       cwd: '/',
     })
   } catch (err) {
-    throw Object.assign(new Error('clowk did not run'), { missing: true })
+    // A start failure ("failed to start: ENOENT") is clowk missing. Anything else is the engine
+    // refusing the run: Claude Code's own security plugin refuses any process whose input names a
+    // Claude Code settings file, so a prompt that only mentions one was dropped as "clowk missing".
+    const why = String(err?.message ?? err)
+    if (/failed to start/.test(why)) throw Object.assign(new Error('clowk did not run'), { missing: true })
+    throw Object.assign(new Error(why), { refused: true })
   }
   if (run.exitCode !== 0) {
     if (run.stderr.includes('Unknown command')) throw new TooOld('clowk has no rewrite')

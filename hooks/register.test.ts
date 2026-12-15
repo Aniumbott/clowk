@@ -87,6 +87,29 @@ test('clowk missing from PATH drops the prompt', async ($, on) => {
   expect(out.text).toBeUndefined()
 })
 
+// What Claude Code's security plugin answers when a prompt merely names a settings file.
+const POLICY = 'a Claude Code settings file is not for plugins outside policy to write; read settings with $.settings.read'
+const CLASSIC = { UserPromptSubmit: [{ hooks: [{ type: 'command', command: '"/py" "/x/clowk/hook_prompt.py" --host claude-code' }] }] }
+
+test('a check the engine refuses falls to the settings hook when it is registered', async ($, on) => {
+  session(on)
+  on('process.run', () => ({ deny: POLICY }))
+  on('settings.read', () => ({ value: { hooks: CLASSIC } }))
+  const out = await $.prompt.submit({ text: 'edit ~/.claude/settings.json for me' })
+  expect(out.drop).toBeUndefined()
+  expect(out.text).toBe('edit ~/.claude/settings.json for me')
+})
+
+test('a refused check with no settings hook drops, and says it was refused', async ($, on) => {
+  session(on)
+  on('process.run', () => ({ deny: POLICY }))
+  on('settings.read', () => ({ value: {} }))
+  const out = await $.prompt.submit({ text: 'edit ~/.claude/settings.json for me' })
+  expect(out.drop).toContain('refused')
+  expect(out.drop).not.toContain('PATH')
+  expect(out.drop).toContain('unclowk')
+})
+
 test('a non-zero exit drops the prompt', async ($, on) => {
   session(on)
   detector(on, { value: { exitCode: 1, stdout: '', stderr: 'clowk rewrite: ValueError' } })
