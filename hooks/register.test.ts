@@ -80,13 +80,16 @@ test('unclowk goes through without asking the detector', async ($, on) => {
 
 test('clowk missing from PATH drops the prompt', async ($, on) => {
   session(on)
-  on('process.run', () => ({ deny: 'spawn clowk ENOENT' }))
+  on('process.run', NOT_FOUND)
   const out = await $.prompt.submit({ text: 'charge it with ' + KEY })
-  expect(out.drop).toBeDefined()
+  expect(out.drop).toContain('PATH')
   expect(out.drop).toContain('unclowk')
   expect(out.text).toBeUndefined()
 })
 
+// A run that cannot start rejects with this text (Claude Code 2.1.347, `clowk` not on PATH); a deny
+// carrying it is the nearest the test engine gets to a real start failure.
+const NOT_FOUND = () => ({ deny: '$.process.run(clowk) failed to start: ENOENT: Executable not found in $PATH: "clowk"' })
 // What Claude Code's security plugin answers when a prompt merely names a settings file.
 const POLICY = 'a Claude Code settings file is not for plugins outside policy to write; read settings with $.settings.read'
 const CLASSIC = { UserPromptSubmit: [{ hooks: [{ type: 'command', command: '"/py" "/x/clowk/hook_prompt.py" --host claude-code' }] }] }
@@ -222,12 +225,21 @@ test('a Read is never scrubbed, so a file read back and written out keeps its va
   expect(seen.length).toBe(0)
 })
 
-test('output clowk cannot check is withheld', async ($, on) => {
+test('output clowk cannot start to check is withheld', async ($, on) => {
   session(on)
-  on('process.run', () => ({ deny: 'spawn clowk ENOENT' }))
+  on('process.run', NOT_FOUND)
   on('tool.call', BASH_RAN('STRIPE_KEY=' + KEY))
   const out = await $.tool.call({ tool: 'Bash', command: 'printenv' })
   expect(out.deny).toContain('withheld')
+})
+
+test('output the engine refuses to let clowk check is handed over unchecked', async ($, on) => {
+  session(on)
+  on('process.run', () => ({ deny: POLICY }))
+  on('tool.call', BASH_RAN(' M .claude/settings.json\n'))
+  const out = await $.tool.call({ tool: 'Bash', command: 'git status --short' })
+  expect(out.deny).toBeUndefined()
+  expect(JSON.stringify(out)).toContain('settings.json')
 })
 
 test('session start says whether the guard is armed', async ($, on) => {

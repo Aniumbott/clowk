@@ -133,6 +133,9 @@ async function scrub($, e, next) {
     result = await detect($, leaves.join(SEP), 'output')
   } catch (err) {
     if (err instanceof TooOld) return ran
+    // Refused by the engine (an output naming a Claude Code settings file): nothing else can check
+    // it, and withholding every such output stopped work. It goes on unchecked, as before the mod.
+    if (err.refused) return ran
     return { deny: WITHHELD }
   }
   if (result.names.length === 0) return ran
